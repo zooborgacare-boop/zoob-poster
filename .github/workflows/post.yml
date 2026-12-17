@@ -1,0 +1,36 @@
+name: Post to Instagram and Facebook
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"      # every 10 minutes (GitHub may delay a run by a few minutes)
+  workflow_dispatch:             # lets you press "Run workflow" manually
+
+concurrency:
+  group: zoob-poster
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Publish due posts
+        run: python poster.py
+        env:
+          META_TOKEN: ${{ secrets.META_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          PUBLIC_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
+      - name: Save posting status back to the sheet
+        run: |
+          git config user.name "zoob-poster-bot"
+          git config user.email "zoob-poster-bot@users.noreply.github.com"
+          git add schedule.xlsx
+          git diff --cached --quiet || (git commit -m "Update posting status" && git pull --rebase && git push)
