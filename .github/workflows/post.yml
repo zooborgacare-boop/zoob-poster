@@ -2,8 +2,17 @@ name: Post to Instagram and Facebook
 
 on:
   schedule:
-    - cron: "*/10 * * * *"      # every 10 minutes (GitHub may delay a run by a few minutes)
-  workflow_dispatch:             # lets you press "Run workflow" manually
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_connection:
+        description: "Only test the connection (posts nothing)"
+        type: boolean
+        default: false
+      pretend_time:
+        description: "Leave empty. For testing only."
+        type: string
+        default: ""
 
 concurrency:
   group: zoob-poster
@@ -28,6 +37,8 @@ jobs:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           PUBLIC_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
+          TEST_CONNECTION: ${{ github.event.inputs.test_connection }}
+          PRETEND_TIME: ${{ github.event.inputs.pretend_time }}
       - name: Save posting status back to the sheet
         run: |
           git config user.name "zoob-poster-bot"
