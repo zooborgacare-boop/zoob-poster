@@ -18,7 +18,7 @@ import openpyxl
 from copy import copy
 
 TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Karachi"))
-GRAPH = "https://graph.facebook.com/" + os.getenv("GRAPH_VERSION", "v21.0")
+GRAPH = "https://graph.facebook.com/" + os.getenv("GRAPH_VERSION", "v27.0")
 SHEET = Path(os.getenv("SHEET_PATH", "schedule.xlsx"))
 CONTENT = Path(os.getenv("CONTENT_DIR", "content"))
 MAX_LATE_H = float(os.getenv("MAX_LATE_HOURS", "12"))   # older than this = skipped as MISSED
@@ -60,10 +60,16 @@ def parse_when(date_v, time_v):
 
 
 def build_index():
-    """filename -> path, for everything under content/ (folders can be date-wise or week-wise)."""
+    """filename -> path, for every file in any top-level folder whose name starts with "content"
+    (any capitals, spaces allowed), e.g. content, CONTENT 25-31, content 2."""
+    if os.getenv("CONTENT_DIR"):
+        dirs = [Path(os.environ["CONTENT_DIR"])]
+    else:
+        dirs = sorted(p for p in Path(".").iterdir() if p.is_dir() and p.name.lower().startswith("content"))
     idx = {}
-    for p in CONTENT.rglob("*"):
-        if p.is_file(): idx[p.name] = p
+    for d in dirs:
+        for p in d.rglob("*"):
+            if p.is_file(): idx[p.name] = p
     return idx
 
 
@@ -79,7 +85,7 @@ def resolve_files(files_cell, idx):
         # Instagram only accepts JPEG: prefer the .jpg twin of a .png
         if ext.lower() == ".png": cands = cands[1:] + cands[:1]
         hit = next((idx[c] for c in cands if c in idx), None)
-        if not hit: raise FileNotFoundError(f"file not found in {CONTENT}/: {n}")
+        if not hit: raise FileNotFoundError(f"file not found in any content folder: {n}")
         paths.append(hit)
     if paths[0].suffix.lower() in (".mp4", ".mov"): return "video", paths
     return ("carousel" if len(paths) > 1 else "image"), paths
