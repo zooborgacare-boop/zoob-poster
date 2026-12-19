@@ -1,0 +1,141 @@
+name: Diagnose Facebook post (read only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      post_suffix:
+        description: "Last numeric part of the Facebook post ID from the posting log"
+        required: true
+        type: string
+        default: "1141162815419424"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install requests
+        run: python -m pip install --quiet requests
+
+      - name: Inspect existing Facebook post (read only)
+        env:
+          META_TOKEN: ${{ secrets.META_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          POST_SUFFIX: ${{ inputs.post_suffix }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import requests
+
+          token = os.environ.get("META_TOKEN", "").strip()
+          page_id = os.environ.get("FB_PAGE_ID", "").strip()
+          suffix = os.environ.get("POST_SUFFIX", "").strip()
+          version = "v27.0"
+          base = f"https://graph.facebook.com/{version}"
+          timeout = 30
+
+          if not token or not page_id or not suffix:
+              print("ERROR: META_TOKEN, FB_PAGE_ID, or POST_SUFFIX is missing.")
+              sys.exit(1)
+          if not re.fullmatch(r"\d+", suffix):
+              print("ERROR: POST_SUFFIX must contain digits only.")
+              sys.exit(1)
+
+          # The posting log shows the Facebook ID in PAGE_ID_POST_ID form.
+          post_id = f"{page_id}_{suffix}"
+          session = requests.Session()
+
+          def graph_get(path, params=None):
+              query = dict(params or {})
+              query["access_token"] = token
+              return session.get(f"{base}/{path}", params=query, timeout=timeout)
+
+          def print_error(label, response):
+              try:
+                  payload = response.json()
+              except ValueError:
+                  payload = {}
+              err = payload.get("error", {}) if isinstance(payload, dict) else {}
+              safe_error = {
+                  key: err.get(key)
+                  for key in ("message", "type", "code", "error_subcode", "fbtrace_id")
+                  if err.get(key) is not None
+              }
+              print(f"\n--- {label}: ERROR (HTTP {response.status_code}) ---")
+              print(json.dumps(safe_error or {"message": "Request failed; response was not valid Graph API JSON."}, indent=2))
+
+          def print_json(label, response, data):
+              print(f"\n--- {label}: OK (HTTP {response.status_code}) ---")
+              print(json.dumps(data, indent=2, ensure_ascii=False)[:7000])
+
+          print("READ-ONLY DIAGNOSTIC: this workflow makes GET requests only.")
+          print("It will not publish, delete, edit posts, access Instagram, or modify schedule.xlsx.")
+
+          # 1) Retrieve the exact Page post object.
+          try:
+              r = graph_get(post_id, {
+                  "fields": "id,message,permalink_url,is_published,is_hidden,created_time"
+              })
+              try:
+                  direct_data = r.json()
+              except ValueError:
+                  direct_data = {}
+              if not r.ok or (isinstance(direct_data, dict) and "error" in direct_data):
+                  print_error("DIRECT POST LOOKUP", r)
+                  direct_ok = False
+              else:
+                  print_json("DIRECT POST LOOKUP", r, direct_data)
+                  direct_ok = True
+          except requests.RequestException as exc:
+              print(f"\n--- DIRECT POST LOOKUP: REQUEST FAILED ---\n{type(exc).__name__}")
+              direct_ok = False
+
+          # 2) Retrieve the post's attachments so we can see whether the
+          #    five uploaded photos are actually attached to the feed post.
+          try:
+              r = graph_get(f"{post_id}/attachments", {"limit": 20})
+              try:
+                  attachment_data = r.json()
+              except ValueError:
+                  attachment_data = {}
+              if not r.ok or (isinstance(attachment_data, dict) and "error" in attachment_data):
+                  print_error("POST ATTACHMENTS", r)
+              else:
+                  print_json("POST ATTACHMENTS", r, attachment_data)
+          except requests.RequestException as exc:
+              print(f"\n--- POST ATTACHMENTS: REQUEST FAILED ---\n{type(exc).__name__}")
+
+          # 3) Check whether the same post is listed in the Page's newest
+          #    100 feed entries. This is a read-only lookup, not a publish.
+          try:
+              r = graph_get(f"{page_id}/feed", {
+                  "fields": "id,message,permalink_url,is_published,is_hidden,created_time",
+                  "limit": 100,
+              })
+              try:
+                  feed_data = r.json()
+              except ValueError:
+                  feed_data = {}
+              if not r.ok or (isinstance(feed_data, dict) and "error" in feed_data):
+                  print_error("PAGE FEED LOOKUP", r)
+              else:
+                  matches = [
+                      item for item in feed_data.get("data", [])
+                      if item.get("id") == post_id
+                  ]
+                  print(f"\n--- PAGE FEED LOOKUP: OK (HTTP {r.status_code}) ---")
+                  print(json.dumps({
+                      "searched_newest_entries": 100,
+                      "found_in_newest_100_page_feed_entries": bool(matches),
+                      "matching_posts": matches,
+                  }, indent=2, ensure_ascii=False)[:7000])
+          except requests.RequestException as exc:
+              print(f"\n--- PAGE FEED LOOKUP: REQUEST FAILED ---\n{type(exc).__name__}")
+
+          print("\nDiagnostic finished. No publishing or spreadsheet changes were performed.")
+          PY
