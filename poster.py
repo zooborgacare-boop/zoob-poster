@@ -142,7 +142,13 @@ def post_instagram(kind, paths, caption):
             wait_ready(kid); kids.append(kid)
         c = api("POST", f"{IG_USER}/media", media_type="CAROUSEL", children=",".join(kids), caption=caption)["id"]
     wait_ready(c)
-    return api("POST", f"{IG_USER}/media_publish", creation_id=c)["id"]
+    for attempt in range(6):
+        try:
+            return api("POST", f"{IG_USER}/media_publish", creation_id=c)["id"]
+        except RuntimeError as e:
+            if "code 9007" not in str(e) or attempt == 5:
+                raise
+            time.sleep(10)  # not ready yet: wait, then try again
 
 
 # ------------------------------------------------------------------ Facebook Page
